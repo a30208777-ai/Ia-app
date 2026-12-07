@@ -25,6 +25,7 @@ final class Tg {
     static long me;
     static volatile boolean ready;
     static String step = "", hint = "", last = "";
+    static volatile String tag = ""; // prefixo do progresso, ex. "[3/120] "
     static final ConcurrentHashMap<Long, CountDownLatch> sends = new ConcurrentHashMap<>();
     static final ConcurrentHashMap<Long, String> sendErr = new ConcurrentHashMap<>();
 
@@ -37,7 +38,7 @@ final class Tg {
         client = Client.create(Tg::onUpdate, null, null);
     }
 
-    static void say(String s) { last = s; Ui u = ui; if (u != null) u.status(s); }
+    static void say(String s) { s = tag + s; last = s; Ui u = ui; if (u != null) u.status(s); }
 
     static void replay() {
         Ui u = ui;

@@ -5,6 +5,10 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.media.MediaScannerConnection;
+import android.os.Environment;
+import android.provider.Settings;
+import android.view.WindowManager;
 import android.provider.DocumentsContract;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
@@ -17,7 +21,7 @@ import java.util.*;
 public class MainActivity extends Activity implements Tg.Ui {
     static final int OPEN = 1, SAVE = 2;
     EditText apiId, apiHash, input;
-    Button ok, up, ls;
+    Button ok, up, ls, phone;
     TextView status;
     List<String> pending = new ArrayList<>();
     TreeMap<String, Tg.Entry> found = new TreeMap<>();
@@ -36,7 +40,8 @@ public class MainActivity extends Activity implements Tg.Ui {
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), OPEN));
         ls = btn(l, "Listar / Baixar", v -> list());
-        up.setEnabled(false); ls.setEnabled(false);
+        phone = btn(l, "Enviar celular", v -> phoneBackup());
+        up.setEnabled(false); ls.setEnabled(false); phone.setEnabled(false);
         status = new TextView(this);
         l.addView(status);
         setContentView(new ScrollView(this) {{ addView(l); }});
@@ -63,7 +68,7 @@ public class MainActivity extends Activity implements Tg.Ui {
 
     @Override public void status(String s) { runOnUiThread(() -> status.setText(s)); }
     @Override public void auth(String h) { runOnUiThread(() -> input.setHint(h)); }
-    @Override public void ready() { runOnUiThread(() -> { up.setEnabled(true); ls.setEnabled(true); ok.setEnabled(false); }); }
+    @Override public void ready() { runOnUiThread(() -> { up.setEnabled(true); ls.setEnabled(true); phone.setEnabled(true); ok.setEnabled(false); }); }
 
     void start() {
         if (Tg.client == null) {
@@ -139,5 +144,89 @@ public class MainActivity extends Activity implements Tg.Ui {
             } catch (Exception e) { Tg.say("Erro em " + name + ": " + e.getMessage()); return; }
         }
         Tg.say("Baixados: " + pending.size() + " arquivo(s)");
+    }
+
+    // ---------- enviar celular ----------
+    static void walk(File dir, boolean top, List<File> out) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            if (f.getName().startsWith(".") || (top && f.getName().equals("Android"))) continue;
+            if (f.isDirectory()) walk(f, false, out); else if (f.length() > 0) out.add(f);
+        }
+    }
+
+    void phoneBackup() {
+        if (!Environment.isExternalStorageManager()) {
+            Tg.say("Permita \"acesso a todos os arquivos\" para este app e toque em Enviar celular de novo.");
+            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        new Thread(() -> {
+            File root = Environment.getExternalStorageDirectory();
+            List<File> files = new ArrayList<>();
+            walk(root, true, files);
+            long total = 0;
+            for (File f : files) total += f.length();
+            String msg = files.size() + " arquivos, " + String.format("%.1f", total / 1e9) + " GB. Enviar tudo para o Telegram?";
+            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Enviar celular").setMessage(msg)
+                    .setPositiveButton("Enviar", (d, w) -> new Thread(() -> backup(root, files)).start())
+                    .setNegativeButton("Cancelar", null).show());
+        }).start();
+    }
+
+    void backup(File root, List<File> files) {
+        runOnUiThread(() -> getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); // shortcut: sem serviço em 1º plano; manter o app aberto
+        List<File> done = new ArrayList<>();
+        try {
+            TreeMap<String, Tg.Entry> have = Tg.scan();
+            for (int i = 0; i < files.size(); i++) {
+                File f = files.get(i);
+                String name = root.toURI().relativize(f.toURI()).getPath().replace("/", "__").replace('|', '_');
+                Tg.Entry e = have.get(name);
+                Tg.tag = "[" + (i + 1) + "/" + files.size() + "] ";
+                if (e == null || e.size != f.length() || e.parts.size() != e.total) Tg.upload(f, name);
+                done.add(f);
+            }
+            Tg.tag = "";
+            showRemove(root, done);
+        } catch (Exception e) {
+            Tg.tag = "";
+            Tg.say("Erro: " + e.getMessage() + " (" + done.size() + " enviados; toque em Enviar celular para continuar)");
+        } finally { runOnUiThread(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); }
+    }
+
+    void showRemove(File root, List<File> done) {
+        String[] labels = new String[done.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = root.toURI().relativize(done.get(i).toURI()).getPath();
+        runOnUiThread(() -> {
+            LinearLayout l = new LinearLayout(this);
+            l.setOrientation(LinearLayout.VERTICAL);
+            l.setPadding(16, 16, 16, 16);
+            TextView t = new TextView(this);
+            t.setText("Enviado! Se você quiser pode remover:");
+            l.addView(t);
+            ListView lv = new ListView(this);
+            lv.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+            lv.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_multiple_choice, labels));
+            l.addView(lv, new LinearLayout.LayoutParams(-1, 0, 1f));
+            btn(l, "Marcar todos", v -> { for (int i = 0; i < labels.length; i++) lv.setItemChecked(i, true); });
+            btn(l, "Deletar marcados", v -> {
+                List<File> del = new ArrayList<>();
+                for (int i = 0; i < labels.length; i++) if (lv.isItemChecked(i)) del.add(done.get(i));
+                if (del.isEmpty()) return;
+                new AlertDialog.Builder(this).setTitle("Deletar " + del.size() + " arquivo(s) do celular?")
+                        .setMessage("Eles continuam no Telegram, mas isso não pode ser desfeito no celular.")
+                        .setPositiveButton("Deletar", (d, w) -> {
+                            List<String> gone = new ArrayList<>();
+                            for (File f : del) if (f.delete()) gone.add(f.getPath());
+                            MediaScannerConnection.scanFile(this, gone.toArray(new String[0]), null, null);
+                            Toast.makeText(this, gone.size() + " apagados", Toast.LENGTH_LONG).show();
+                            recreate();
+                        }).setNegativeButton("Cancelar", null).show();
+            });
+            btn(l, "Voltar", v -> recreate());
+            setContentView(l);
+        });
     }
 }
