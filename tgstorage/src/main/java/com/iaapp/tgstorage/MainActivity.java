@@ -152,12 +152,17 @@ public class MainActivity extends Activity implements Tg.Ui {
     // /proc, /sys e /dev têm arquivos infinitos/falsos; /mnt repete o armazenamento; links simbólicos geram duplicatas e ciclos.
     static final Set<String> SKIP = Set.of("/proc", "/sys", "/dev", "/mnt");
 
+    static boolean isLink(File f) {
+        try { return java.nio.file.Files.isSymbolicLink(f.toPath()); }
+        catch (java.nio.file.InvalidPathException e) { return true; } // nome ilegível: pula em vez de derrubar a varredura
+    }
+
     static void walk(File dir, String ext, List<File> out) {
         File[] fs = dir.listFiles();
         if (fs == null) return; // sem root, a maior parte do / não é legível
         for (File f : fs) {
             String p = f.getPath();
-            if (f.getName().startsWith(".") || SKIP.contains(p) || p.equals(ext + "/Android") || java.nio.file.Files.isSymbolicLink(f.toPath())) continue;
+            if (f.getName().startsWith(".") || SKIP.contains(p) || p.equals(ext + "/Android") || isLink(f)) continue;
             if (f.isDirectory()) walk(f, ext, out); else if (f.isFile() && f.canRead() && f.length() > 0) out.add(f);
         }
     }
