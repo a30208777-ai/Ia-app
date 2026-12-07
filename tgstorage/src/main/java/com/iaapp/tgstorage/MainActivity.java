@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.InputType;
@@ -18,7 +19,7 @@ public class MainActivity extends Activity implements Tg.Ui {
     EditText apiId, apiHash, input;
     Button ok, up, ls;
     TextView status;
-    String pendingName;
+    List<String> pending = new ArrayList<>();
     TreeMap<String, Tg.Entry> found = new TreeMap<>();
 
     @Override protected void onCreate(Bundle b) {
@@ -32,7 +33,8 @@ public class MainActivity extends Activity implements Tg.Ui {
         input = field(l, "Telefone (+55...)", "", InputType.TYPE_CLASS_TEXT);
         ok = btn(l, "Entrar", v -> start());
         up = btn(l, "Enviar arquivo", v -> startActivityForResult(
-                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), OPEN));
+                new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), OPEN));
         ls = btn(l, "Listar / Baixar", v -> list());
         up.setEnabled(false); ls.setEnabled(false);
         status = new TextView(this);
@@ -77,8 +79,13 @@ public class MainActivity extends Activity implements Tg.Ui {
 
     @Override protected void onActivityResult(int req, int res, Intent d) {
         if (res != RESULT_OK || d == null) return;
-        Uri u = d.getData();
-        new Thread(() -> { if (req == OPEN) upload(u); else download(u); }).start();
+        List<Uri> us = new ArrayList<>();
+        if (d.getClipData() != null) for (int i = 0; i < d.getClipData().getItemCount(); i++) us.add(d.getClipData().getItemAt(i).getUri());
+        else us.add(d.getData());
+        new Thread(() -> {
+            if (req == OPEN) for (Uri u : us) upload(u);
+            else download(us.get(0));
+        }).start();
     }
 
     void upload(Uri u) {
@@ -107,21 +114,30 @@ public class MainActivity extends Activity implements Tg.Ui {
                 String[] names = found.keySet().toArray(new String[0]);
                 String[] labels = new String[names.length];
                 for (int i = 0; i < names.length; i++) labels[i] = names[i] + " (" + found.get(names[i]).parts.size() + "/" + found.get(names[i]).total + ")";
-                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Toque para baixar")
-                        .setItems(labels, (d, w) -> {
-                            pendingName = names[w];
-                            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                                    .setType("*/*").putExtra(Intent.EXTRA_TITLE, names[w]), SAVE);
+                boolean[] sel = new boolean[names.length];
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Escolha para baixar")
+                        .setMultiChoiceItems(labels, sel, (d, w, on) -> sel[w] = on)
+                        .setPositiveButton("Baixar", (d, w) -> {
+                            pending.clear();
+                            for (int k = 0; k < names.length; k++) if (sel[k]) pending.add(names[k]);
+                            if (!pending.isEmpty()) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), SAVE);
                         }).show());
                 Tg.say("");
             } catch (Exception e) { Tg.say("Erro: " + e.getMessage()); }
         }).start();
     }
 
-    void download(Uri dest) {
-        try (OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(dest), 1 << 20)) {
-            Tg.download(found.get(pendingName), out);
-            Tg.say("Baixado: " + pendingName);
-        } catch (Exception e) { Tg.say("Erro: " + e.getMessage()); }
+    void download(Uri tree) {
+        Uri dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        for (String name : pending) {
+            try {
+                Uri dest = DocumentsContract.createDocument(getContentResolver(), dir, "application/octet-stream", name);
+                try (OutputStream out = new BufferedOutputStream(getContentResolver().openOutputStream(dest), 1 << 20)) {
+                    Tg.download(found.get(name), out);
+                }
+                Tg.say("Baixado: " + name);
+            } catch (Exception e) { Tg.say("Erro em " + name + ": " + e.getMessage()); return; }
+        }
+        Tg.say("Baixados: " + pending.size() + " arquivo(s)");
     }
 }
