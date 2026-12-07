@@ -2,6 +2,7 @@ package com.iaapp.tgstorage;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -41,6 +42,7 @@ public class MainActivity extends Activity implements Tg.Ui {
                         .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), OPEN));
         ls = btn(l, "Listar / Baixar", v -> list());
         phone = btn(l, "Enviar celular", v -> phoneBackup());
+        btn(l, "Instalar app (Play Store)", v -> playInstall());
         up.setEnabled(false); ls.setEnabled(false); phone.setEnabled(false);
         status = new TextView(this);
         l.addView(status);
@@ -228,5 +230,23 @@ public class MainActivity extends Activity implements Tg.Ui {
             btn(l, "Voltar", v -> recreate());
             setContentView(l);
         });
+    }
+
+    // A Play Store é quem instala (e só baixa os splits do aparelho); um app comum não instala sozinho.
+    void playInstall() {
+        EditText e = new EditText(this);
+        e.setHint("Nome do app ou pacote (ex.: org.telegram.messenger)"); e.setSingleLine();
+        new AlertDialog.Builder(this).setTitle("Instalar pela Play Store").setView(e)
+                .setPositiveButton("Abrir", (d, w) -> {
+                    String q = e.getText().toString().trim();
+                    if (q.isEmpty()) return;
+                    boolean pkg = q.matches("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+");
+                    String path = pkg ? "details?id=" + q : "search?q=" + Uri.encode(q) + "&c=apps";
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://" + path)).setPackage("com.android.vending"));
+                    } catch (ActivityNotFoundException x) {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/" + path)));
+                    }
+                }).setNegativeButton("Cancelar", null).show();
     }
 }
