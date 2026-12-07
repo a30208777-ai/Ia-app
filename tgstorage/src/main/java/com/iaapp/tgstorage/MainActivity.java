@@ -149,12 +149,16 @@ public class MainActivity extends Activity implements Tg.Ui {
     }
 
     // ---------- enviar celular ----------
-    static void walk(File dir, boolean top, List<File> out) {
+    // /proc, /sys e /dev têm arquivos infinitos/falsos; /mnt repete o armazenamento; links simbólicos geram duplicatas e ciclos.
+    static final Set<String> SKIP = Set.of("/proc", "/sys", "/dev", "/mnt");
+
+    static void walk(File dir, String ext, List<File> out) {
         File[] fs = dir.listFiles();
-        if (fs == null) return;
+        if (fs == null) return; // sem root, a maior parte do / não é legível
         for (File f : fs) {
-            if (f.getName().startsWith(".") || (top && f.getName().equals("Android"))) continue;
-            if (f.isDirectory()) walk(f, false, out); else if (f.length() > 0) out.add(f);
+            String p = f.getPath();
+            if (f.getName().startsWith(".") || SKIP.contains(p) || p.equals(ext + "/Android") || java.nio.file.Files.isSymbolicLink(f.toPath())) continue;
+            if (f.isDirectory()) walk(f, ext, out); else if (f.isFile() && f.canRead() && f.length() > 0) out.add(f);
         }
     }
 
@@ -165,42 +169,43 @@ public class MainActivity extends Activity implements Tg.Ui {
             return;
         }
         new Thread(() -> {
-            File root = Environment.getExternalStorageDirectory();
+            String ext = Environment.getExternalStorageDirectory().getPath();
             List<File> files = new ArrayList<>();
-            walk(root, true, files);
+            walk(new File("/"), ext, files);
             long total = 0;
             for (File f : files) total += f.length();
-            String msg = files.size() + " arquivos, " + String.format("%.1f", total / 1e9) + " GB. Enviar tudo para o Telegram?";
+            String msg = files.size() + " arquivos, " + String.format("%.1f", total / 1e9) + " GB. Enviar tudo o que o Android deixa ler a partir do / para o Telegram?";
             runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Enviar celular").setMessage(msg)
-                    .setPositiveButton("Enviar", (d, w) -> new Thread(() -> backup(root, files)).start())
+                    .setPositiveButton("Enviar", (d, w) -> new Thread(() -> backup(ext, files)).start())
                     .setNegativeButton("Cancelar", null).show());
         }).start();
     }
 
-    void backup(File root, List<File> files) {
+    void backup(String ext, List<File> files) {
         runOnUiThread(() -> getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); // shortcut: sem serviço em 1º plano; manter o app aberto
         List<File> done = new ArrayList<>();
         try {
             TreeMap<String, Tg.Entry> have = Tg.scan();
             for (int i = 0; i < files.size(); i++) {
                 File f = files.get(i);
-                String name = root.toURI().relativize(f.toURI()).getPath().replace("/", "__").replace('|', '_');
+                String p = f.getPath(); // arquivos do armazenamento interno mantêm o nome antigo (relativo a ele)
+                String name = (p.startsWith(ext + "/") ? p.substring(ext.length() + 1) : p.substring(1)).replace("/", "__").replace('|', '_');
                 Tg.Entry e = have.get(name);
                 Tg.tag = "[" + (i + 1) + "/" + files.size() + "] ";
                 if (e == null || e.size != f.length() || e.parts.size() != e.total) Tg.upload(f, name);
                 done.add(f);
             }
             Tg.tag = "";
-            showRemove(root, done);
+            showRemove(done);
         } catch (Exception e) {
             Tg.tag = "";
             Tg.say("Erro: " + e.getMessage() + " (" + done.size() + " enviados; toque em Enviar celular para continuar)");
         } finally { runOnUiThread(() -> getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)); }
     }
 
-    void showRemove(File root, List<File> done) {
+    void showRemove(List<File> done) {
         String[] labels = new String[done.size()];
-        for (int i = 0; i < labels.length; i++) labels[i] = root.toURI().relativize(done.get(i).toURI()).getPath();
+        for (int i = 0; i < labels.length; i++) labels[i] = done.get(i).getPath();
         runOnUiThread(() -> {
             LinearLayout l = new LinearLayout(this);
             l.setOrientation(LinearLayout.VERTICAL);
