@@ -175,11 +175,27 @@ public class MainActivity extends Activity implements Tg.Ui {
         }
         new Thread(() -> {
             String ext = Environment.getExternalStorageDirectory().getPath();
+            // O / em si não é listável sem root; parte das pastas legíveis conhecidas.
+            List<String> roots = new ArrayList<>(List.of(ext, "/system", "/system_ext", "/vendor", "/product", "/odm"));
+            File[] st = new File("/storage").listFiles();
+            if (st != null) for (File f : st) if (!f.getName().equals("emulated") && !f.getName().equals("self") && !isLink(f)) roots.add(f.getPath());
             List<File> files = new ArrayList<>();
-            walk(new File("/"), ext, files);
+            StringBuilder sb = new StringBuilder();
             long total = 0;
-            for (File f : files) total += f.length();
-            String msg = files.size() + " arquivos, " + String.format("%.1f", total / 1e9) + " GB. Enviar tudo o que o Android deixa ler a partir do / para o Telegram?";
+            for (String r : roots) {
+                List<File> l = new ArrayList<>();
+                walk(new File(r), ext, l);
+                files.addAll(l);
+                for (File f : l) total += f.length();
+                if (new File(r).exists()) sb.append(r).append(": ").append(l.size()).append("\n");
+            }
+            if (files.isEmpty()) {
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Nenhum arquivo legível")
+                        .setMessage(sb + "\nConfira se \"acesso a todos os arquivos\" está ativo para o TG Storage.")
+                        .setPositiveButton("OK", null).show());
+                return;
+            }
+            String msg = sb + "\n" + files.size() + " arquivos, " + String.format("%.1f", total / 1e9) + " GB. Enviar para o Telegram?";
             runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Enviar celular").setMessage(msg)
                     .setPositiveButton("Enviar", (d, w) -> new Thread(() -> backup(ext, files)).start())
                     .setNegativeButton("Cancelar", null).show());
