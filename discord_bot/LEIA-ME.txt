@@ -1,0 +1,6 @@
+1) GitHub: Settings > Developer settings > OAuth Apps > New. Callback = BASE_URL/callback. Copie Client ID e Secret.
+2) Discord Developer Portal: crie o bot, copie o token, convide com escopos bot + applications.commands.
+3) Preencha .env (copie de .env.example) e rode:  pip install -r requirements.txt && set -a && . ./.env && python github_ia_bot.py
+4) BASE_URL precisa ser publico (Render, ou cloudflared/ngrok no Termux apontando para a porta 8080).
+Comandos: /github-ia pedido | /msg-github repo mensagem (abre issue) | /status-github | /add-comand-for-my msg-ia:.. comand:/nome
+Escritas da IA (issue, codespace) pedem botao Confirmar. NUNCA cole tokens no chat.
