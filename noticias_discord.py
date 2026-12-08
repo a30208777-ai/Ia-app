@@ -28,6 +28,8 @@ FAIXAS = [
     (24, "1579800587070078976"),   # 📢┃alertas-gerais
     (72, "1579799933559504996"),   # 🆕┃novidades-tech
 ]
+# Cole seu token aqui (entre as aspas). NÃO faça commit/push do arquivo com o token preenchido.
+DISCORD_TOKEN = ""
 INTERVALO = 15 * 60       # segundos entre buscas
 MAX_POR_CICLO = 5         # evita inundar o canal
 VISTAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "noticias_vistas.json")
@@ -102,9 +104,9 @@ if __name__ == "__main__":
     # autoteste mínimo da regra de faixas
     assert canal_para(1) == FAIXAS[0][1] and canal_para(10) == FAIXAS[1][1] and canal_para(100) is None
     dry = "--dry" in sys.argv
-    token = os.environ.get("DISCORD_TOKEN")
+    token = DISCORD_TOKEN or os.environ.get("DISCORD_TOKEN")
     if not token and not dry:
-        sys.exit("Defina DISCORD_TOKEN no ambiente (nunca coloque o token no código).")
+        sys.exit("Cole o token em DISCORD_TOKEN no topo do arquivo ou defina a variável de ambiente.")
     while True:
         try:
             ciclo(token, dry)
