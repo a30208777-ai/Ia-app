@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Ping UDP (RakNet) no servidor Bedrock + tela ao vivo no HTML enviando só os blocos que mudaram.
-Uso: pip install pillow && python mc_screen.py  -> abra http://localhost:8000
+Uso: pip install pillow (Termux: pkg install python-pillow) && python mc_screen.py  -> abra http://localhost:8000
 """
-import base64, io, json, os, queue, socket, struct, threading, time
+import base64, io, json, os, queue, socket, struct, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 HOST = os.environ.get("MC_HOST", "survival-word-2f16f9.bedrock.shulkerboxes.com")
 PORT = int(os.environ.get("MC_PORT", "19132"))
 USER = os.environ.get("MC_USER", "arthurdev.adm")
+# no Termux não há display: usa o comando de captura (screencap precisa de root ou adb: MC_CAP='adb shell screencap -p')
+CAP = os.environ.get("MC_CAP") or ("screencap -p" if "com.termux" in os.environ.get("PREFIX", "") else "")
 WEB_PORT, TILE, FPS = 8000, 64, 5
 MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")  # RakNet offline message id
 
@@ -68,12 +70,18 @@ def tile_jpeg(img, x, y):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def grab():
+    if CAP:
+        return Image.open(io.BytesIO(subprocess.check_output(CAP, shell=True))).convert("RGB")
+    return ImageGrab.grab().convert("RGB")
+
+
 def screen_loop():
     global size
     prev = {}
     while True:
         t0 = time.time()
-        img = ImageGrab.grab().convert("RGB")
+        img = grab()
         w, h = img.size
         changed = []
         for y in range(0, h, TILE):
