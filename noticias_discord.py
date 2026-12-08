@@ -106,7 +106,10 @@ if __name__ == "__main__":
     if not token and not dry:
         sys.exit("Defina DISCORD_TOKEN no ambiente (nunca coloque o token no código).")
     while True:
-        ciclo(token, dry)
+        try:
+            ciclo(token, dry)
+        except Exception as e:  # rede caiu etc.: segue no próximo ciclo em vez de morrer
+            print("ciclo falhou:", e)
         if dry or "--once" in sys.argv:
             break
         time.sleep(INTERVALO)
