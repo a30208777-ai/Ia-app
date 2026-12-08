@@ -2,7 +2,7 @@
 """Ping UDP (RakNet) no servidor Bedrock + tela ao vivo no HTML enviando só os blocos que mudaram.
 Uso: pip install pillow (Termux: pkg install python-pillow) && python mc_screen.py  -> abra http://localhost:8000
 """
-import base64, io, json, os, queue, socket, struct, subprocess, threading, time
+import base64, io, json, os, queue, shutil, socket, struct, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image, ImageGrab
 
@@ -10,7 +10,9 @@ HOST = os.environ.get("MC_HOST", "survival-word-2f16f9.bedrock.shulkerboxes.com"
 PORT = int(os.environ.get("MC_PORT", "19132"))
 USER = os.environ.get("MC_USER", "arthurdev.adm")
 # no Termux não há display: captura via adb (precisa de "adb pair" + "adb connect" antes); sobrescreva com MC_CAP
-CAP = os.environ.get("MC_CAP") or ("adb exec-out screencap -p" if "com.termux" in os.environ.get("PREFIX", "") else "")
+CAP = os.environ.get("MC_CAP") or (
+    ("rish -c 'screencap -p'" if shutil.which("rish") else "adb exec-out screencap -p")
+    if "com.termux" in os.environ.get("PREFIX", "") else "")
 WEB_PORT, TILE, FPS = 8000, 64, 5
 MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")  # RakNet offline message id
 
