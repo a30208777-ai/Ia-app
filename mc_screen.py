@@ -11,7 +11,7 @@ HOST = os.environ.get("MC_HOST", "survival-word-2f16f9.bedrock.shulkerboxes.com"
 PORT = int(os.environ.get("MC_PORT", "19132"))
 USER = os.environ.get("MC_USER", "arthurdev.adm")
 BIND = os.environ.get("MC_BIND", "127.0.0.1")  # a página controla o bot: só local por padrão
-W, H, TILE, WEB_PORT = 160, 90, 16, 8000
+W, H, TW, TH, WEB_PORT = 320, 180, 32, 36, 8000
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")  # RakNet offline message id
 
@@ -102,14 +102,14 @@ def bot_loop():  # lê frames do bot e manda só os blocos (tiles) que mudaram
                 continue
             img = Image.frombytes("RGB", (W, H), data)
             changed = []
-            for y in range(0, H, TILE):
-                for x in range(0, W, TILE):
-                    tile = img.crop((x, y, x + TILE, y + TILE))
+            for y in range(0, H, TH):
+                for x in range(0, W, TW):
+                    tile = img.crop((x, y, x + TW, y + TH))
                     b = tile.tobytes()
                     if prev.get((x, y)) != b:
                         prev[(x, y)] = b
                         buf = io.BytesIO()
-                        tile.save(buf, "PNG")
+                        tile.save(buf, "JPEG", quality=86)
                         changed.append([x, y, base64.b64encode(buf.getvalue()).decode()])
             if changed:
                 with lock:
@@ -133,28 +133,55 @@ def valid_cmd(d):  # whitelist: só estes comandos chegam ao bot
 
 
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Minecraft bot</title>
-<body style="margin:0;background:#111;color:#eee;font:14px sans-serif">
-<div id=st style="padding:6px">conectando...</div>
-<canvas id=c style="width:100%;image-rendering:pixelated;touch-action:none;display:block;background:#000"></canvas>
-<div style="padding:8px">
-<button data-k=f>▲ Frente</button> <button data-k=b>▼ Trás</button> <button data-k=l>◀ Esq</button> <button data-k=r>▶ Dir</button>
-<button id=jump>Pular</button> <button id=click>Clicar</button><br><br>
-<button onclick="look(-20,0)">⟲</button> <button onclick="look(20,0)">⟳</button> <button onclick="look(0,-15)">Olhar ↑</button> <button onclick="look(0,15)">Olhar ↓</button><br><br>
-<input id=cmd placeholder="mensagem ou /comando" style="width:65%;padding:8px"> <button id=go>Enviar</button>
-<pre id=lg style="color:#9c9;white-space:pre-wrap"></pre></div>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1117;color:#e6edf3;font:15px system-ui,sans-serif}
+header{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;background:#161b22;border-bottom:1px solid #30363d}
+h1{font-size:17px;margin:0;margin-right:auto}.pill{padding:4px 11px;border-radius:99px;background:#21262d;font-size:13px}
+#dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#8b949e;margin-right:6px}#dot.on{background:#3fb950}#dot.off{background:#f85149}
+main{max-width:980px;margin:14px auto;padding:0 12px}
+#c{width:100%;aspect-ratio:16/9;display:block;background:#000;border-radius:12px;box-shadow:0 8px 30px #0009;touch-action:none;cursor:crosshair}
+.panel{display:flex;gap:18px;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:14px;padding:14px;background:#161b22;border:1px solid #30363d;border-radius:12px}
+.pad{display:grid;grid-template-columns:repeat(3,58px);grid-template-rows:repeat(3,58px);gap:6px}
+button{background:#238636;color:#fff;border:0;border-radius:10px;font-size:15px;padding:10px 14px;cursor:pointer;touch-action:manipulation;user-select:none}
+button:active{filter:brightness(1.3);transform:scale(.96)}button.s{background:#30363d}button.k{background:#1f6feb}
+.pad button{padding:0;font-size:20px;background:#30363d}.col{display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.chat{display:flex;gap:8px;width:100%}
+input{flex:1;padding:11px;border-radius:10px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;font-size:15px}
+#lg{margin:12px 0 0;max-height:150px;overflow:auto;padding:10px 12px;background:#010409;border:1px solid #30363d;border-radius:12px;color:#7ee787;font:12.5px ui-monospace,monospace;white-space:pre-wrap}
+small{color:#8b949e}
+</style>
+<header><h1>⛏ Minecraft Bot</h1><span class=pill id=usr></span><span class=pill><i id=dot></i><span id=st>conectando...</span></span></header>
+<main>
+<canvas id=c></canvas>
+<div class=panel>
+ <div class=pad>
+  <span></span><button data-k=f>▲</button><span></span>
+  <button data-k=l>◀</button><button id=jump class=k>⤒</button><button data-k=r>▶</button>
+  <span></span><button data-k=b>▼</button><span></span>
+ </div>
+ <div class=col>
+  <div class=row><button id=click class=k>⛏ Clicar</button><button id=jump2 class=k>Pular</button></div>
+  <div class=row><button class=s onclick="look(-25,0)">⟲ Girar</button><button class=s onclick="look(25,0)">Girar ⟳</button>
+  <button class=s onclick="look(0,-15)">Olhar ↑</button><button class=s onclick="look(0,15)">Olhar ↓</button></div>
+ </div>
+ <div class=chat><input id=cmd placeholder="mensagem ou /comando (ex.: /gamemode creative)"><button id=go>Enviar</button></div>
+ <small>Teclado: W A S D andar · espaço pular · arraste na imagem para olhar · toque rápido na imagem = clicar</small>
+</div>
+<pre id=lg></pre>
+</main>
 <script>
-const U='__USER__',c=document.getElementById('c'),g=c.getContext('2d'),st=document.getElementById('st'),lg=document.getElementById('lg');
+usr.textContent='__USER__';const U='__USER__',c=document.getElementById('c'),g=c.getContext('2d'),st=document.getElementById('st'),lg=document.getElementById('lg');
 const es=new EventSource('/stream');  // o servidor empurra; o navegador nunca pede frame
 es.onmessage=e=>{const m=JSON.parse(e.data);
  if(m.w&&(c.width!=m.w||c.height!=m.h)){c.width=m.w;c.height=m.h}
- (m.tiles||[]).forEach(([x,y,d])=>{const i=new Image();i.onload=()=>g.drawImage(i,x,y);i.src='data:image/png;base64,'+d});
- if(m.log){lg.textContent+=m.log.join('\\n')+'\\n'}
- if(m.srv){const s=m.srv;st.textContent=U+' · '+(s.online?`ONLINE · ${s.motd} · ${s.versao} · ${s.jogadores}`:`OFFLINE · ${s.erro||''}`)}};
+ (m.tiles||[]).forEach(([x,y,d])=>{const i=new Image();i.onload=()=>g.drawImage(i,x,y);i.src='data:image/jpeg;base64,'+d});
+ if(m.log){lg.textContent+=m.log.join('\\n')+'\\n';lg.scrollTop=lg.scrollHeight}
+ if(m.srv){const s=m.srv;dot.className=s.online?'on':'off';st.textContent=(s.online?`${s.motd} · ${s.versao} · ${s.jogadores} jogadores`:`servidor offline · ${s.erro||''}`)}};
 const send=d=>fetch('/input',{method:'POST',body:JSON.stringify(d)});
 const move=(dir,on)=>send({t:'move',dir,on}), look=(dyaw,dpitch)=>send({t:'look',dyaw,dpitch});
 document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k;
  b.onpointerdown=()=>move(k,true);['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>move(k,false)))});
-jump.onclick=()=>send({t:'jump'});click.onclick=()=>send({t:'click'});
+jump.onclick=jump2.onclick=()=>send({t:'jump'});click.onclick=()=>send({t:'click'});
 go.onclick=()=>{if(cmd.value){send({t:'chat',text:cmd.value});cmd.value=''}};
 cmd.onkeydown=e=>{e.stopPropagation();if(e.key=='Enter')go.onclick()};
 const K={w:'f',s:'b',a:'l',d:'r'},down=new Set();
