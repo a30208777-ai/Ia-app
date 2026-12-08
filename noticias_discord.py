@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Busca notícias de tecnologia em feeds RSS e posta no Discord.
+
+Quanto mais recente a notícia, mais "urgente" o canal:
+  < 6h  -> 🔔┃alertas-tech
+  < 24h -> 📢┃alertas-gerais
+  < 72h -> 🆕┃novidades-tech
+  mais velha que isso é ignorada.
+Cada notícia é postada uma única vez (controle em noticias_vistas.json).
+
+Uso:  DISCORD_TOKEN=... python3 noticias_discord.py [--dry] [--once]
+Sem dependências além da biblioteca padrão.
+"""
+import json, os, sys, time, urllib.request, urllib.error
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+FEEDS = [
+    "https://tecnoblog.net/feed/",
+    "https://canaltech.com.br/rss/",
+    "https://olhardigital.com.br/feed/",
+    "https://feeds.arstechnica.com/arstechnica/technology-lab",
+]
+# (idade máxima em horas, ID do canal)
+FAIXAS = [
+    (6, "1579800522523942952"),    # 🔔┃alertas-tech
+    (24, "1579800587070078976"),   # 📢┃alertas-gerais
+    (72, "1579799933559504996"),   # 🆕┃novidades-tech
+]
+INTERVALO = 15 * 60       # segundos entre buscas
+MAX_POR_CICLO = 5         # evita inundar o canal
+VISTAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "noticias_vistas.json")
+UA = "DiscordBot (noticias-tech, 1.0)"
+
+
+def canal_para(idade_h):
+    for limite, canal in FAIXAS:
+        if idade_h < limite:
+            return canal
+    return None
+
+
+def buscar(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        raiz = ET.fromstring(r.read())
+    for it in raiz.iter("item"):
+        titulo, link, data = (it.findtext(k) for k in ("title", "link", "pubDate"))
+        if titulo and link and data:
+            try:
+                yield titulo.strip(), link.strip(), parsedate_to_datetime(data)
+            except (TypeError, ValueError):
+                pass
+
+
+def postar(token, canal, texto):
+    req = urllib.request.Request(
+        f"https://discord.com/api/v10/channels/{canal}/messages",
+        data=json.dumps({"content": texto}).encode(),
+        headers={"Authorization": f"Bot {token}", "Content-Type": "application/json", "User-Agent": UA},
+    )
+    for _ in range(3):
+        try:
+            urllib.request.urlopen(req, timeout=20).read()
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code != 429:
+                print("erro Discord", e.code, e.read()[:200])
+                return False
+            time.sleep(float(json.loads(e.read()).get("retry_after", 2)) + 0.5)
+    return False
+
+
+def ciclo(token, dry):
+    vistas = set(json.load(open(VISTAS))) if os.path.exists(VISTAS) else set()
+    agora = datetime.now(timezone.utc)
+    novas = []
+    for feed in FEEDS:
+        try:
+            for titulo, link, data in buscar(feed):
+                if link in vistas:
+                    continue
+                if data.tzinfo is None:
+                    data = data.replace(tzinfo=timezone.utc)
+                canal = canal_para((agora - data).total_seconds() / 3600)
+                if canal:
+                    novas.append((data, titulo, link, canal))
+        except Exception as e:  # um feed fora do ar não derruba os outros
+            print("feed falhou:", feed, e)
+    novas.sort(reverse=True)
+    for data, titulo, link, canal in novas[:MAX_POR_CICLO]:
+        print(("[dry] " if dry else "") + f"{canal} {titulo}")
+        if dry or postar(token, canal, f"**{titulo}**\n{link}"):
+            vistas.add(link)
+            time.sleep(1)
+    if not dry:
+        json.dump(sorted(vistas), open(VISTAS, "w"))
+
+
+if __name__ == "__main__":
+    # autoteste mínimo da regra de faixas
+    assert canal_para(1) == FAIXAS[0][1] and canal_para(10) == FAIXAS[1][1] and canal_para(100) is None
+    dry = "--dry" in sys.argv
+    token = os.environ.get("DISCORD_TOKEN")
+    if not token and not dry:
+        sys.exit("Defina DISCORD_TOKEN no ambiente (nunca coloque o token no código).")
+    while True:
+        ciclo(token, dry)
+        if dry or "--once" in sys.argv:
+            break
+        time.sleep(INTERVALO)
