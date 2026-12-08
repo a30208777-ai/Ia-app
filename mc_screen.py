@@ -8,6 +8,7 @@ from PIL import ImageGrab
 
 HOST = os.environ.get("MC_HOST", "survival-word-2f16f9.bedrock.shulkerboxes.com")
 PORT = int(os.environ.get("MC_PORT", "19132"))
+USER = os.environ.get("MC_USER", "arthurdev.adm")
 WEB_PORT, TILE, FPS = 8000, 64, 5
 MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")  # RakNet offline message id
 
@@ -94,12 +95,12 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Minecraft ao vivo</title>
 <body style="margin:0;background:#111;color:#eee;font:14px sans-serif">
 <div id=st style="padding:6px">conectando...</div><canvas id=c style="max-width:100%"></canvas>
 <script>
-const c=document.getElementById('c'),g=c.getContext('2d'),st=document.getElementById('st');
+const U='__USER__',c=document.getElementById('c'),g=c.getContext('2d'),st=document.getElementById('st');
 const es=new EventSource('/stream');  // o servidor empurra; o navegador nunca pede frame
 es.onmessage=e=>{const m=JSON.parse(e.data);
  if(m.w&&(c.width!=m.w||c.height!=m.h)){c.width=m.w;c.height=m.h}
  (m.tiles||[]).forEach(([x,y,d])=>{const i=new Image();i.onload=()=>g.drawImage(i,x,y);i.src='data:image/jpeg;base64,'+d});
- if(m.srv){const s=m.srv;st.textContent=s.online?`ONLINE · ${s.motd} · ${s.versao} · ${s.jogadores}`:`OFFLINE · ${s.erro||''}`}};
+ if(m.srv){const s=m.srv;st.textContent=U+' · '+(s.online?`ONLINE · ${s.motd} · ${s.versao} · ${s.jogadores}`:`OFFLINE · ${s.erro||''}`)}};
 </script>"""
 
 
@@ -131,7 +132,7 @@ class H(BaseHTTPRequestHandler):
                 with lock:
                     clients.remove(q)
         else:
-            body = PAGE.encode()
+            body = PAGE.replace('__USER__', USER).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
