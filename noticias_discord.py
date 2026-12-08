@@ -30,10 +30,25 @@ FAIXAS = [
 ]
 # Cole seu token aqui (entre as aspas). NÃO faça commit/push do arquivo com o token preenchido.
 DISCORD_TOKEN = ""
+# Só passa notícia cujo título/categoria tenha alguma dessas palavras (tecnologia de verdade).
+TEMAS = ("tecnologia", "tech", "software", "hardware", "smartphone", "celular", "iphone", "android", "ios",
+         "samsung", "xiaomi", "apple", "google", "microsoft", "meta", "openai", "nvidia", "amd", "intel",
+         "chip", "processador", "gpu", "placa de vídeo", "notebook", "pc", "windows", "linux", "app", "aplicativo",
+         "inteligência artificial", " ia ", "ia:", "chatgpt", "gemini", "claude", "robô", "cibersegurança",
+         "hacker", "vazamento", "malware", "golpe digital", "internet", "wi-fi", "5g", "nuvem", "cloud",
+         "programação", "código", "startup", "semicondutor", "tablet", "smartwatch", "console", "playstation",
+         "xbox", "nintendo", "games", "gamer", "streaming", "redes sociais", "whatsapp", "instagram", "tiktok",
+         "x (twitter)", "starlink", "drone", "eletrônico", "carro elétrico", "bateria", "tela", "câmera")
+BLOQUEIO = ("horóscopo", "lua hoje", "fase da lua", "previsão do tempo", "loteria", "mega-sena", "futebol", "receita")
 INTERVALO = 15 * 60       # segundos entre buscas
 MAX_POR_CICLO = 5         # evita inundar o canal
 VISTAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "noticias_vistas.json")
 UA = "DiscordBot (noticias-tech, 1.0)"
+
+
+def eh_tech(texto):
+    t = f" {texto.lower()} "
+    return not any(b in t for b in BLOQUEIO) and any(k in t for k in TEMAS)
 
 
 def canal_para(idade_h):
@@ -49,7 +64,8 @@ def buscar(url):
         raiz = ET.fromstring(r.read())
     for it in raiz.iter("item"):
         titulo, link, data = (it.findtext(k) for k in ("title", "link", "pubDate"))
-        if titulo and link and data:
+        cats = " ".join(c.text or "" for c in it.findall("category"))
+        if titulo and link and data and eh_tech(f"{titulo} {cats}"):
             try:
                 yield titulo.strip(), link.strip(), parsedate_to_datetime(data)
             except (TypeError, ValueError):
@@ -102,6 +118,7 @@ def ciclo(token, dry):
 
 if __name__ == "__main__":
     # autoteste mínimo da regra de faixas
+    assert eh_tech("Xiaomi 18 terá tela nova") and not eh_tech("Lua hoje: fase da Lua")
     assert canal_para(1) == FAIXAS[0][1] and canal_para(10) == FAIXAS[1][1] and canal_para(100) is None
     dry = "--dry" in sys.argv
     token = DISCORD_TOKEN or os.environ.get("DISCORD_TOKEN")
