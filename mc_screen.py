@@ -9,8 +9,8 @@ from PIL import Image, ImageGrab
 HOST = os.environ.get("MC_HOST", "survival-word-2f16f9.bedrock.shulkerboxes.com")
 PORT = int(os.environ.get("MC_PORT", "19132"))
 USER = os.environ.get("MC_USER", "arthurdev.adm")
-# no Termux não há display: usa o comando de captura (screencap precisa de root ou adb: MC_CAP='adb shell screencap -p')
-CAP = os.environ.get("MC_CAP") or ("screencap -p" if "com.termux" in os.environ.get("PREFIX", "") else "")
+# no Termux não há display: captura via adb (precisa de "adb pair" + "adb connect" antes); sobrescreva com MC_CAP
+CAP = os.environ.get("MC_CAP") or ("adb exec-out screencap -p" if "com.termux" in os.environ.get("PREFIX", "") else "")
 WEB_PORT, TILE, FPS = 8000, 64, 5
 MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")  # RakNet offline message id
 
@@ -81,7 +81,12 @@ def screen_loop():
     prev = {}
     while True:
         t0 = time.time()
-        img = grab()
+        try:
+            img = grab()
+        except Exception as e:  # não deixa a thread morrer; mostra o motivo e tenta de novo
+            print("falha na captura:", e, "(rode: adb devices)")
+            time.sleep(3)
+            continue
         w, h = img.size
         changed = []
         for y in range(0, h, TILE):
