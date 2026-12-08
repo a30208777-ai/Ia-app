@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
-"""Ping UDP (RakNet) no servidor Bedrock + tela ao vivo no HTML enviando só os blocos que mudaram.
-Uso: pip install pillow (Termux: pkg install python-pillow) && python mc_screen.py  -> abra http://localhost:8000
+"""Bot Minecraft Bedrock (UDP/RakNet) -> página HTML que mostra a visão do bot e só recebe o que mudou.
+Precisa de: python + pillow, node + `npm i bedrock-protocol prismarine-registry --ignore-scripts` (na mesma pasta).
+Uso: python mc_screen.py -> abra http://localhost:8000
 """
-import base64, io, json, os, queue, re, shlex, shutil, socket, struct, subprocess, threading, time
+import base64, io, json, os, queue, socket, struct, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from PIL import Image, ImageGrab
+from PIL import Image
 
 HOST = os.environ.get("MC_HOST", "survival-word-2f16f9.bedrock.shulkerboxes.com")
 PORT = int(os.environ.get("MC_PORT", "19132"))
 USER = os.environ.get("MC_USER", "arthurdev.adm")
-# no Termux não há display: captura via adb (precisa de "adb pair" + "adb connect" antes); sobrescreva com MC_CAP
-CAP = os.environ.get("MC_CAP") or (
-    ("rish -c 'screencap -p'" if shutil.which("rish") else "adb exec-out screencap -p")
-    if "com.termux" in os.environ.get("PREFIX", "") else "")
-# shell que executa 'input ...' no aparelho (Shizuku/adb); vazio fora do Termux = sem controle
-SHELL = (["rish", "-c"] if shutil.which("rish") else ["adb", "shell"]) if "com.termux" in os.environ.get("PREFIX", "") else []
-KEYS = {"back": 4, "home": 3, "enter": 66, "del": 67}
-BIND = os.environ.get("MC_BIND", "127.0.0.1")  # só local: a página controla o aparelho
-WEB_PORT, TILE, FPS = 8000, 64, 5
+BIND = os.environ.get("MC_BIND", "127.0.0.1")  # a página controla o bot: só local por padrão
+W, H, TILE, WEB_PORT = 160, 90, 16, 8000
+HERE = os.path.dirname(os.path.abspath(__file__))
 MAGIC = bytes.fromhex("00ffff00fefefefefdfdfdfd12345678")  # RakNet offline message id
 
 
@@ -44,11 +39,12 @@ def ping(host=HOST, port=PORT, timeout=3):
 
 
 lock = threading.Lock()
-clients, cur, size, srv = [], {}, (0, 0), {"online": False}
+clients, cur, srv, logs = [], {}, {"online": False}, []
+bot = None
 
 
 def snapshot():  # chamar com lock
-    return json.dumps({"w": size[0], "h": size[1], "srv": srv, "tiles": [[x, y, d] for (x, y), d in cur.items()]})
+    return json.dumps({"w": W, "h": H, "srv": srv, "log": logs[-20:], "tiles": [[x, y, d] for (x, y), d in cur.items()]})
 
 
 def broadcast(msg):  # chamar com lock
@@ -70,107 +66,122 @@ def status_loop():
         time.sleep(10)
 
 
-def input_cmd(d):  # whitelist: nunca repassa texto livre ao shell
-    t = d["t"]
-    if t == "tap":
-        return f"input tap {int(d['x'])} {int(d['y'])}"
-    if t == "swipe":
-        return f"input swipe {int(d['x'])} {int(d['y'])} {int(d['x2'])} {int(d['y2'])} {min(max(int(d.get('ms', 300)), 50), 3000)}"
-    if t == "key":
-        return f"input keyevent {KEYS[d['k']]}"
-    if t == "text":
-        if not re.fullmatch(r"[\w ./:@#,-]{1,100}", d["text"], re.ASCII):
-            raise ValueError("texto inválido")
-        return "input text " + shlex.quote(d["text"].replace(" ", "%s"))
-    raise ValueError("tipo inválido")
+def log(text):
+    print(text, flush=True)
+    with lock:
+        logs.append(text)
+        broadcast(json.dumps({"log": [text]}))
 
 
-def tile_jpeg(img, x, y):
-    buf = io.BytesIO()
-    img.crop((x, y, x + TILE, y + TILE)).save(buf, "JPEG", quality=70)
-    return base64.b64encode(buf.getvalue()).decode()
+def read_exact(f, n):
+    b = b""
+    while len(b) < n:
+        c = f.read(n - len(b))
+        if not c:
+            raise EOFError
+        b += c
+    return b
 
 
-def grab():
-    if CAP:
-        return Image.open(io.BytesIO(subprocess.check_output(CAP, shell=True))).convert("RGB")
-    return ImageGrab.grab().convert("RGB")
-
-
-def screen_loop():
-    global size
+def bot_loop():  # lê frames do bot e manda só os blocos (tiles) que mudaram
+    global bot
+    env = dict(os.environ, MC_HOST=HOST, MC_PORT=str(PORT), MC_USER=USER, MC_W=str(W), MC_H=str(H))
+    try:
+        bot = subprocess.Popen(["node", os.path.join(HERE, "mc_bot.js")], cwd=HERE, env=env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    except FileNotFoundError:
+        return log("node não encontrado: instale com 'pkg install nodejs' (Termux)")
     prev = {}
-    while True:
-        t0 = time.time()
-        try:
-            img = grab()
-        except Exception as e:  # não deixa a thread morrer; mostra o motivo e tenta de novo
-            print("falha na captura:", e, "(rode: adb devices)")
-            time.sleep(3)
-            continue
-        w, h = img.size
-        changed = []
-        for y in range(0, h, TILE):
-            for x in range(0, w, TILE):
-                b = img.crop((x, y, x + TILE, y + TILE)).tobytes()
-                if prev.get((x, y)) != b:
-                    prev[(x, y)] = b
-                    changed.append([x, y, tile_jpeg(img, x, y)])
-        if changed or (w, h) != size:
-            with lock:
-                size = (w, h)
-                for x, y, d in changed:
-                    cur[(x, y)] = d
-                broadcast(json.dumps({"w": w, "h": h, "tiles": changed}))
-        time.sleep(max(0, 1 / FPS - (time.time() - t0)))
+    try:
+        while True:
+            t, n = struct.unpack("<BI", read_exact(bot.stdout, 5))
+            data = read_exact(bot.stdout, n)
+            if t == 1:
+                m = json.loads(data)
+                log(("[chat] " if m.get("chat") else "") + m["text"])
+                continue
+            img = Image.frombytes("RGB", (W, H), data)
+            changed = []
+            for y in range(0, H, TILE):
+                for x in range(0, W, TILE):
+                    tile = img.crop((x, y, x + TILE, y + TILE))
+                    b = tile.tobytes()
+                    if prev.get((x, y)) != b:
+                        prev[(x, y)] = b
+                        buf = io.BytesIO()
+                        tile.save(buf, "PNG")
+                        changed.append([x, y, base64.b64encode(buf.getvalue()).decode()])
+            if changed:
+                with lock:
+                    for x, y, d in changed:
+                        cur[(x, y)] = d
+                    broadcast(json.dumps({"w": W, "h": H, "tiles": changed}))
+    except EOFError:
+        log("o bot terminou (veja o erro acima; se faltar módulo: npm i bedrock-protocol prismarine-registry --ignore-scripts)")
 
 
-PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Minecraft ao vivo</title>
+def valid_cmd(d):  # whitelist: só estes comandos chegam ao bot
+    t = d.get("t")
+    if t == "move":
+        return d.get("dir") in ("f", "b", "l", "r") and isinstance(d.get("on"), bool)
+    if t == "look":
+        return all(isinstance(d.get(k), (int, float)) and abs(d[k]) <= 180 for k in ("dyaw", "dpitch"))
+    if t == "chat":
+        s = d.get("text")
+        return isinstance(s, str) and 0 < len(s) <= 200 and s.isprintable()
+    return t in ("jump", "click")
+
+
+PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Minecraft bot</title>
 <body style="margin:0;background:#111;color:#eee;font:14px sans-serif">
 <div id=st style="padding:6px">conectando...</div>
-<canvas id=c style="width:100%;touch-action:pan-y;display:block"></canvas>
-<div style="padding:10px">
-<input id=cmd placeholder="texto ou /comando" style="width:60%;padding:8px">
-<button onclick="txt(1)">Enviar + Enter</button> <button onclick="txt(0)">Só texto</button><br><br>
-<button onclick="key('back')">Voltar</button> <button onclick="key('home')">Home</button>
-<button onclick="key('enter')">Enter</button> <button onclick="key('del')">Apagar</button>
-<span id=msg style="color:#f66;margin-left:8px"></span></div>
+<canvas id=c style="width:100%;image-rendering:pixelated;touch-action:none;display:block;background:#000"></canvas>
+<div style="padding:8px">
+<button data-k=f>▲ Frente</button> <button data-k=b>▼ Trás</button> <button data-k=l>◀ Esq</button> <button data-k=r>▶ Dir</button>
+<button id=jump>Pular</button> <button id=click>Clicar</button><br><br>
+<button onclick="look(-20,0)">⟲</button> <button onclick="look(20,0)">⟳</button> <button onclick="look(0,-15)">Olhar ↑</button> <button onclick="look(0,15)">Olhar ↓</button><br><br>
+<input id=cmd placeholder="mensagem ou /comando" style="width:65%;padding:8px"> <button id=go>Enviar</button>
+<pre id=lg style="color:#9c9;white-space:pre-wrap"></pre></div>
 <script>
-const U='__USER__',c=document.getElementById('c'),g=c.getContext('2d'),st=document.getElementById('st');
+const U='__USER__',c=document.getElementById('c'),g=c.getContext('2d'),st=document.getElementById('st'),lg=document.getElementById('lg');
 const es=new EventSource('/stream');  // o servidor empurra; o navegador nunca pede frame
 es.onmessage=e=>{const m=JSON.parse(e.data);
  if(m.w&&(c.width!=m.w||c.height!=m.h)){c.width=m.w;c.height=m.h}
- (m.tiles||[]).forEach(([x,y,d])=>{const i=new Image();i.onload=()=>g.drawImage(i,x,y);i.src='data:image/jpeg;base64,'+d});
+ (m.tiles||[]).forEach(([x,y,d])=>{const i=new Image();i.onload=()=>g.drawImage(i,x,y);i.src='data:image/png;base64,'+d});
+ if(m.log){lg.textContent+=m.log.join('\\n')+'\\n'}
  if(m.srv){const s=m.srv;st.textContent=U+' · '+(s.online?`ONLINE · ${s.motd} · ${s.versao} · ${s.jogadores}`:`OFFLINE · ${s.erro||''}`)}};
-const send=d=>fetch('/input',{method:'POST',body:JSON.stringify(d)}).then(r=>r.ok?'':r.text()).then(t=>msg.textContent=t);
-const pt=e=>{const r=c.getBoundingClientRect();return[Math.round((e.clientX-r.left)*c.width/r.width),Math.round((e.clientY-r.top)*c.height/r.height)]};
-let p0;
-c.onpointerdown=e=>{p0=[...pt(e),Date.now()]};
-c.onpointerup=e=>{if(!p0)return;const[x,y]=pt(e),[x0,y0,t0]=p0;p0=null;
- Math.hypot(x-x0,y-y0)<15?send({t:'tap',x,y}):send({t:'swipe',x:x0,y:y0,x2:x,y2:y,ms:Date.now()-t0})};
-const key=k=>send({t:'key',k});
-const txt=async en=>{await send({t:'text',text:cmd.value});if(en)await send({t:'key',k:'enter'});cmd.value=''};
+const send=d=>fetch('/input',{method:'POST',body:JSON.stringify(d)});
+const move=(dir,on)=>send({t:'move',dir,on}), look=(dyaw,dpitch)=>send({t:'look',dyaw,dpitch});
+document.querySelectorAll('[data-k]').forEach(b=>{const k=b.dataset.k;
+ b.onpointerdown=()=>move(k,true);['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>move(k,false)))});
+jump.onclick=()=>send({t:'jump'});click.onclick=()=>send({t:'click'});
+go.onclick=()=>{if(cmd.value){send({t:'chat',text:cmd.value});cmd.value=''}};
+cmd.onkeydown=e=>{e.stopPropagation();if(e.key=='Enter')go.onclick()};
+const K={w:'f',s:'b',a:'l',d:'r'},down=new Set();
+onkeydown=e=>{if(e.key==' '){send({t:'jump'});e.preventDefault()}const k=K[e.key.toLowerCase()];if(k&&!down.has(k)){down.add(k);move(k,true)}};
+onkeyup=e=>{const k=K[e.key.toLowerCase()];if(k){down.delete(k);move(k,false)}};
+let p0;c.onpointerdown=e=>{p0=[e.clientX,e.clientY,e.clientX,e.clientY]};
+c.onpointermove=e=>{if(!p0)return;look((e.clientX-p0[2])*0.4,(e.clientY-p0[3])*0.4);p0[2]=e.clientX;p0[3]=e.clientY};
+c.onpointerup=e=>{if(p0&&Math.hypot(e.clientX-p0[0],e.clientY-p0[1])<6)send({t:'click'});p0=null};
 </script>"""
 
 
-class H(BaseHTTPRequestHandler):
+class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
     def do_POST(self):
         try:
-            if self.path != "/input" or not SHELL:
-                raise ValueError("controle indisponível (só no Termux)")
             d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1024)))
-            subprocess.run(SHELL + [input_cmd(d)], timeout=5, check=True, capture_output=True)
+            if self.path != "/input" or not isinstance(d, dict) or not valid_cmd(d) or not bot or bot.poll() is not None:
+                raise ValueError("comando recusado")
+            bot.stdin.write((json.dumps(d) + "\n").encode())
+            bot.stdin.flush()
             self.send_response(204)
             self.end_headers()
-        except (ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
-            body = str(e).encode()
+        except (ValueError, OSError):
             self.send_response(400)
-            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
 
     def do_GET(self):
         if self.path == "/stream":
@@ -196,7 +207,7 @@ class H(BaseHTTPRequestHandler):
                 with lock:
                     clients.remove(q)
         else:
-            body = PAGE.replace('__USER__', USER).encode()
+            body = PAGE.replace("__USER__", USER).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -205,18 +216,17 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    # autoteste do parser (pong de exemplo)
+    # autoteste: parser do pong e whitelist de comandos
     txt = b"MCPE;Meu Server;712;1.21.50;3;20;123;Mundo;Survival;1;19132;19133"
-    pong = b"\x1c" + bytes(8) + bytes(8) + MAGIC + struct.pack(">H", len(txt)) + txt
+    pong = b"\x1c" + bytes(16) + MAGIC + struct.pack(">H", len(txt)) + txt
     assert parse_pong(pong) == {"online": True, "motd": "Meu Server", "versao": "1.21.50", "jogadores": "3/20"}
-    assert input_cmd({"t": "text", "text": "/gamemode creative"}) == "input text /gamemode%screative"
-    assert input_cmd({"t": "tap", "x": 1.0, "y": 2}) == "input tap 1 2"
-    try:
-        input_cmd({"t": "text", "text": "a;rm -rf x"})
-        raise SystemExit("injeção aceita")
-    except ValueError:
-        pass
+    assert valid_cmd({"t": "move", "dir": "f", "on": True}) and not valid_cmd({"t": "shell", "x": "rm"})
+    assert not valid_cmd({"t": "chat", "text": "a\nb"}) and not valid_cmd({"t": "move", "dir": "x", "on": True})
     threading.Thread(target=status_loop, daemon=True).start()
-    threading.Thread(target=screen_loop, daemon=True).start()
+    threading.Thread(target=bot_loop, daemon=True).start()
     print(f"http://localhost:{WEB_PORT}")
-    ThreadingHTTPServer((BIND, WEB_PORT), H).serve_forever()
+    try:
+        ThreadingHTTPServer((BIND, WEB_PORT), Handler).serve_forever()
+    except KeyboardInterrupt:
+        if bot:
+            bot.terminate()
